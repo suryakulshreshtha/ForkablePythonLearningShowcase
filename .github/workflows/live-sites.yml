@@ -38,14 +38,59 @@ jobs:
 
   smoke:
     needs: reachable
-    uses: suryakulshreshtha/.github/.github/workflows/python-playwright.yml@v1
+    uses: suryakulshreshtha/.github/.github/workflows/python-playwright.yml@6281c67bdbcec26e9f06fe117dad523f482c1ea2 # v2
     with:
       browsers: '["chromium"]'
-      pytest-args: -m smoke
+      # Up to two retries, five seconds apart: the site is sometimes slow from a
+      # shared runner. -rR lists every retry, so a test that needed one is visible.
+      pytest-args: -m smoke --reruns 2 --reruns-delay 5 -rR
 
   regression:
     needs: smoke        # fail fast, and fail cheap
-    uses: suryakulshreshtha/.github/.github/workflows/python-playwright.yml@v1
+    uses: suryakulshreshtha/.github/.github/workflows/python-playwright.yml@6281c67bdbcec26e9f06fe117dad523f482c1ea2 # v2
     with:
       browsers: '["chromium"]'
-      pytest-args: -m "regression and not slow" -n auto
+      pytest-args: -m "regression and not slow" -n auto --reruns 2 --reruns-delay 5 -rR
+
+  # A red weekly run is easy to miss. After each scheduled run, open one tracking
+  # issue on failure (or comment on the one already open), and close it again once
+  # a run passes, so a broken site reaches your inbox instead of only a badge.
+  track:
+    name: Open, update or close the tracking issue
+    needs: [reachable, smoke, regression]
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write # to open, comment on and close the tracking issue; nothing else
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      LABEL: live-sites
+    steps:
+      - name: Open or update the issue
+        if: contains(needs.*.result, 'failure')
+        run: |
+          gh label create "$LABEL" --repo "$GITHUB_REPOSITORY" --force \
+            --color D93F0B --description "The weekly live-site tests failed"
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label "$LABEL" \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --label "$LABEL" \
+              --title "Weekly live-site tests failed" \
+              --body "The scheduled live-site run failed: $RUN_URL
+
+          These tests drive public practice sites this repository does not own, so
+          check the run's annotations and the site itself before changing a test.
+          This issue closes itself when a scheduled run passes again."
+          fi
+      - name: Close the issue, the sites pass again
+        if: ${{ !contains(needs.*.result, 'failure') }}
+        run: |
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label "$LABEL" \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Passed again: $RUN_URL"
+          fi

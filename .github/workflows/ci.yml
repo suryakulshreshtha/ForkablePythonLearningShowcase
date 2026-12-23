@@ -26,7 +26,7 @@ jobs:
   # A test that is also marked `ui` asks for a browser fixture and this job
   # installs none, so "not ui" keeps it out of here. It still runs locally.
   api:
-    uses: suryakulshreshtha/.github/.github/workflows/python-playwright.yml@v1
+    uses: suryakulshreshtha/.github/.github/workflows/python-playwright.yml@6281c67bdbcec26e9f06fe117dad523f482c1ea2 # v2
     with:
       needs-browser: false
       pytest-args: -m "api and not ui"
